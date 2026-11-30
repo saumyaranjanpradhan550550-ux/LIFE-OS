@@ -1,0 +1,41 @@
+# Built application files
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Gradle build & cache directories
+.gradle/
+build/
+*/build/
+
+# IDE & Editor configuration
+.idea/
+*.iml
+.kotlin/
+.vscode/
+
+# Local properties & SDK paths
+local.properties
+/local.properties
+
+# Environment variables & secrets (CRITICAL)
+.env
+.env.*
+!.env.example
+
+# Signing keystores & credentials (CRITICAL)
+*.jks
+*.keystore
+debug.keystore
+debug.keystore.base64
+
+# Log files
+*.log
+
+# OS & Temporary artifacts
+.DS_Store
+Thumbs.db
+/captures
+.externalNativeBuild
+.cxx
