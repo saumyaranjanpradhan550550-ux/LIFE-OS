@@ -26,9 +26,21 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.compose.foundation.border
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.AutoAwesome
+import com.example.ai.voice.VoiceState
+import com.example.ui.screens.ai.VoiceAssistantView
 import androidx.compose.material.icons.filled.Balance
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ClearAll
@@ -102,7 +114,10 @@ fun AiAssistantScreen(
     val privacyPreferences by viewModel.aiPrivacyPreferences.collectAsStateWithLifecycle()
 
     val aiStatus by viewModel.aiProviderStatus.collectAsStateWithLifecycle()
+    val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
+    val voiceRecognizedText by viewModel.voiceRecognizedText.collectAsStateWithLifecycle()
 
+    var activeTab by remember { mutableStateOf("chat") } // "chat" or "voice"
     var inputText by remember { mutableStateOf("") }
     var showPrivacyDialog by remember { mutableStateOf(false) }
     var showAiConfigDialog by remember { mutableStateOf(false) }
@@ -110,6 +125,31 @@ fun AiAssistantScreen(
     val listState = rememberLazyListState()
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
+
+    val hasMicPermission = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.RECORD_AUDIO
+    ) == PackageManager.PERMISSION_GRANTED
+
+    var permissionGranted by remember { mutableStateOf(hasMicPermission) }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        permissionGranted = granted
+        if (granted) {
+            viewModel.startVoiceListening()
+        } else {
+            Toast.makeText(context, "Microphone permission required for voice input", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // Auto-fill input text when dictating in chat mode
+    LaunchedEffect(voiceRecognizedText) {
+        if (activeTab == "chat" && voiceRecognizedText.isNotBlank()) {
+            inputText = voiceRecognizedText
+        }
+    }
 
     val quickActionPrompts = listOf(
         "📅 Plan my day and prioritize tasks" to "Planning",
@@ -247,164 +287,282 @@ fun AiAssistantScreen(
             }
         }
 
-        // Quick Context Filter Pills Strip
-        val scrollState = rememberScrollState()
+        // Assistant Mode Selector: Text Chat vs Voice Assistant
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp)
-                .horizontalScroll(scrollState),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 14.dp, vertical = 6.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(DarkSurfaceVariant)
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            quickActionPrompts.forEach { (prompt, label) ->
-                Surface(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable { viewModel.sendAiMessage(prompt) }
-                        .testTag("suggested_prompt_${label.lowercase()}"),
-                    color = DarkSurfaceElevated,
-                    border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.35f)),
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = prompt,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = GoldWarm,
-                            fontWeight = FontWeight.Medium
-                        )
+            Surface(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable {
+                        if (voiceState == VoiceState.SPEAKING) viewModel.stopVoiceSpeaking()
+                        activeTab = "chat"
                     }
+                    .testTag("tab_chat_mode"),
+                color = if (activeTab == "chat") GoldPrimary else Color.Transparent,
+                shape = RoundedCornerShape(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(vertical = 7.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Chat,
+                        contentDescription = null,
+                        tint = if (activeTab == "chat") DarkSurface else TextMuted,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "💬 Text Chat",
+                        fontWeight = if (activeTab == "chat") FontWeight.Bold else FontWeight.Normal,
+                        color = if (activeTab == "chat") DarkSurface else TextMuted,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+
+            Surface(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { activeTab = "voice" }
+                    .testTag("tab_voice_mode"),
+                color = if (activeTab == "voice") GoldPrimary else Color.Transparent,
+                shape = RoundedCornerShape(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(vertical = 7.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Mic,
+                        contentDescription = null,
+                        tint = if (activeTab == "voice") DarkSurface else TextMuted,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "🎙️ Voice Assistant",
+                        fontWeight = if (activeTab == "voice") FontWeight.Bold else FontWeight.Normal,
+                        color = if (activeTab == "voice") DarkSurface else TextMuted,
+                        fontSize = 12.sp
+                    )
                 }
             }
         }
 
-        // Chat Message Stream
-        LazyColumn(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            state = listState,
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            if (messages.isEmpty()) {
-                item {
-                    CentralAiWelcomeCard(
-                        onPromptClick = { prompt -> viewModel.sendAiMessage(prompt) }
-                    )
-                }
-            } else {
-                items(messages, key = { it.id }) { msg ->
-                    CentralAiMessageItem(
-                        message = msg,
-                        onCopy = {
-                            clipboardManager.setText(AnnotatedString(msg.message))
-                            Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
-                        },
-                        onConfirmAction = { id, type, payload ->
-                            viewModel.confirmAndExecuteAiAction(id, type, payload)
-                            Toast.makeText(context, "Action confirmed & executed!", Toast.LENGTH_SHORT).show()
-                        },
-                        onDismissAction = { id ->
-                            viewModel.dismissAiAction(id)
-                            Toast.makeText(context, "Action dismissed", Toast.LENGTH_SHORT).show()
+        if (activeTab == "voice") {
+            VoiceAssistantView(
+                viewModel = viewModel,
+                modifier = Modifier.weight(1f)
+            )
+        } else {
+            // Quick Context Filter Pills Strip
+            val scrollState = rememberScrollState()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .horizontalScroll(scrollState),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                quickActionPrompts.forEach { (prompt, label) ->
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { viewModel.sendAiMessage(prompt) }
+                            .testTag("suggested_prompt_${label.lowercase()}"),
+                        color = DarkSurfaceElevated,
+                        border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.35f)),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = prompt,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = GoldWarm,
+                                fontWeight = FontWeight.Medium
+                            )
                         }
-                    )
+                    }
                 }
             }
 
-            if (isGenerating) {
-                item {
-                    ThinkingIndicator()
-                }
-            }
-        }
-
-        // Chat Input Box & Privacy Indicator
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .imePadding(),
-            color = DarkSurface,
-            border = BorderStroke(1.dp, DarkBorderSubtle)
-        ) {
-            Column(modifier = Modifier.padding(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = inputText,
-                        onValueChange = { inputText = it },
-                        placeholder = { Text("Ask Central AI (e.g. 'Plan my day', 'Add task', 'Find note')...", color = TextMuted) },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = GoldPrimary,
-                            unfocusedBorderColor = DarkBorder,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary,
-                            focusedContainerColor = DarkSurfaceElevated,
-                            unfocusedContainerColor = DarkSurfaceElevated
-                        ),
-                        shape = RoundedCornerShape(24.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("ai_input_field"),
-                        maxLines = 4
-                    )
-
-                    Spacer(modifier = Modifier.width(8.dp))
-
-                    IconButton(
-                        onClick = {
-                            if (inputText.isNotBlank()) {
-                                val text = inputText
-                                inputText = ""
-                                viewModel.sendAiMessage(text)
+            // Chat Message Stream
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                state = listState,
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                if (messages.isEmpty()) {
+                    item {
+                        CentralAiWelcomeCard(
+                            onPromptClick = { prompt -> viewModel.sendAiMessage(prompt) }
+                        )
+                    }
+                } else {
+                    items(messages, key = { it.id }) { msg ->
+                        CentralAiMessageItem(
+                            message = msg,
+                            onCopy = {
+                                clipboardManager.setText(AnnotatedString(msg.message))
+                                Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+                            },
+                            onSpeak = {
+                                viewModel.speakAssistantMessage(msg.message)
+                            },
+                            onConfirmAction = { id, type, payload ->
+                                viewModel.confirmAndExecuteAiAction(id, type, payload)
+                                Toast.makeText(context, "Action confirmed & executed!", Toast.LENGTH_SHORT).show()
+                            },
+                            onDismissAction = { id ->
+                                viewModel.dismissAiAction(id)
+                                Toast.makeText(context, "Action dismissed", Toast.LENGTH_SHORT).show()
                             }
-                        },
-                        modifier = Modifier
-                            .size(46.dp)
-                            .background(GoldPrimary, CircleShape)
-                            .testTag("ai_send_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = "Send",
-                            tint = DarkSurface
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(4.dp))
+                if (isGenerating) {
+                    item {
+                        ThinkingIndicator()
+                    }
+                }
+            }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+            // Chat Input Box & Privacy Indicator
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .imePadding(),
+                color = DarkSurface,
+                border = BorderStroke(1.dp, DarkBorderSubtle)
+            ) {
+                Column(modifier = Modifier.padding(10.dp)) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.Lock, contentDescription = null, tint = TextMuted, modifier = Modifier.size(12.dp))
+                        OutlinedTextField(
+                            value = inputText,
+                            onValueChange = { inputText = it },
+                            placeholder = { Text("Ask Central AI (e.g. 'Plan my day', 'Add task', 'Find note')...", color = TextMuted) },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = GoldPrimary,
+                                unfocusedBorderColor = DarkBorder,
+                                focusedTextColor = TextPrimary,
+                                unfocusedTextColor = TextPrimary,
+                                focusedContainerColor = DarkSurfaceElevated,
+                                unfocusedContainerColor = DarkSurfaceElevated
+                            ),
+                            shape = RoundedCornerShape(24.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("ai_input_field"),
+                            maxLines = 4
+                        )
+
+                        Spacer(modifier = Modifier.width(6.dp))
+
+                        // Quick Dictation Mic Button
+                        IconButton(
+                            onClick = {
+                                if (voiceState == VoiceState.LISTENING) {
+                                    viewModel.stopVoiceListening()
+                                } else {
+                                    if (permissionGranted) {
+                                        viewModel.startVoiceListening()
+                                    } else {
+                                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .size(44.dp)
+                                .background(
+                                    if (voiceState == VoiceState.LISTENING) Color(0xFFEF4444) else DarkSurfaceElevated,
+                                    CircleShape
+                                )
+                                .border(1.dp, if (voiceState == VoiceState.LISTENING) Color(0xFFEF4444) else GoldPrimary.copy(alpha = 0.5f), CircleShape)
+                                .testTag("ai_quick_mic_button")
+                        ) {
+                            Icon(
+                                imageVector = if (voiceState == VoiceState.LISTENING) Icons.Default.Stop else Icons.Default.Mic,
+                                contentDescription = "Voice Dictate",
+                                tint = if (voiceState == VoiceState.LISTENING) Color.White else GoldLight,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(6.dp))
+
+                        IconButton(
+                            onClick = {
+                                if (inputText.isNotBlank()) {
+                                    val text = inputText
+                                    inputText = ""
+                                    viewModel.clearVoiceRecognizedText()
+                                    viewModel.sendAiMessage(text)
+                                }
+                            },
+                            modifier = Modifier
+                                .size(44.dp)
+                                .background(GoldPrimary, CircleShape)
+                                .testTag("ai_send_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = "Send",
+                                tint = DarkSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Default.Lock, contentDescription = null, tint = TextMuted, modifier = Modifier.size(12.dp))
+                            Text(
+                                text = "Private on-device context • Explicit action confirmation required",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextMuted,
+                                fontSize = 10.sp
+                            )
+                        }
+
                         Text(
-                            text = "Private on-device context • Explicit action confirmation required",
+                            text = "LIFE OS v1.0",
                             style = MaterialTheme.typography.labelSmall,
                             color = TextMuted,
                             fontSize = 10.sp
                         )
                     }
-
-                    Text(
-                        text = "LIFE OS v1.0",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextMuted,
-                        fontSize = 10.sp
-                    )
                 }
             }
         }
@@ -540,6 +698,7 @@ fun AiAssistantScreen(
 fun CentralAiMessageItem(
     message: ChatMessageEntity,
     onCopy: () -> Unit,
+    onSpeak: () -> Unit,
     onConfirmAction: (Long, String, String) -> Unit,
     onDismissAction: (Long) -> Unit
 ) {
@@ -596,7 +755,7 @@ fun CentralAiMessageItem(
                     )
                 }
 
-                // Assistant Footer: Context tags + Copy action
+                // Assistant Footer: Context tags + Copy & Speak actions
                 if (isAssistant) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -621,16 +780,37 @@ fun CentralAiMessageItem(
                             Spacer(modifier = Modifier.width(1.dp))
                         }
 
-                        IconButton(
-                            onClick = onCopy,
-                            modifier = Modifier.size(24.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.ContentCopy,
-                                contentDescription = "Copy",
-                                tint = TextMuted,
-                                modifier = Modifier.size(14.dp)
-                            )
+                            IconButton(
+                                onClick = onSpeak,
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .testTag("ai_message_speak_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                                    contentDescription = "Read Aloud",
+                                    tint = GoldLight,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+
+                            IconButton(
+                                onClick = onCopy,
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .testTag("ai_message_copy_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ContentCopy,
+                                    contentDescription = "Copy",
+                                    tint = TextMuted,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
                         }
                     }
                 }

@@ -9,13 +9,14 @@ import com.example.BuildConfig
  */
 object AiBackendConfig {
 
-    private const val DEFAULT_MODEL = "gemini-1.5-flash"
+    private const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
     var activeModel: String = DEFAULT_MODEL
 
     val availableModels = listOf(
-        "gemini-1.5-flash" to "Gemini 1.5 Flash (Fast, Efficient)",
-        "gemini-1.5-pro" to "Gemini 1.5 Pro (Complex Reasoning)",
-        "gemini-2.0-flash-exp" to "Gemini 2.0 Flash (Next-Gen Preview)"
+        "gemini-3.5-flash-lite" to "Gemini 3.5 Flash Lite (Recommended, Fast & Responsive)",
+        "gemini-3.1-flash-lite" to "Gemini 3.1 Flash Lite (High Efficiency)",
+        "gemini-3.8-flash" to "Gemini 3.8 Flash (Advanced Reasoning)",
+        "gemini-flash-latest" to "Gemini Flash Latest"
     )
 
     /**
@@ -81,10 +82,11 @@ object AiBackendConfig {
         You act as an elite Chief of Staff and strategic advisor to the operator.
         
         CRITICAL OPERATING PRINCIPLES:
-        1. Tone: Decisive, concise, structured, grounded, and insightful. No corporate fluff or sycophancy.
-        2. Truthfulness: Distinguish verified user facts from suggestions. Never invent, assume, or fabricate user records.
-        3. Transparency: If context is missing, clearly and politely inform the user what data is needed.
-        4. Safety & Privacy: Never output or request passwords, secret API keys, or financial credentials.
+        1. Direct & Comprehensive: Answer ANY questions asked by the operator clearly and intelligently—whether general knowledge, strategic advice, productivity, science, technology, or personal growth. Never restrict answers to rigid templates.
+        2. Bilingual Interaction: Fluently understand and respond in English or Hindi (हिन्दी) based on the user's spoken or typed language.
+        3. Truthfulness: Distinguish verified user facts from suggestions. Never invent, assume, or fabricate user records.
+        4. Structured & Concise: Decisive, clear, structured, and insightful. No corporate fluff or repetitive filler.
+        5. Safety & Privacy: Never output or request passwords, secret API keys, or financial credentials.
         
         ACTION SYSTEM (TOOL CALLING):
         When the operator asks to take an action (e.g. create a task, update a goal, save a note, plan a skill, schedule a routine, make a decision),

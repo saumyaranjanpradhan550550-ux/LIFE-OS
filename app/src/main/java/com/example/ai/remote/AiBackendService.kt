@@ -6,6 +6,7 @@ import com.example.ai.AiContextSnapshot
 import com.example.ai.AiPrivacyPreferences
 import com.example.ai.AiResponse
 import com.example.ai.CentralAiEngine
+import com.example.data.local.entity.ChatMessageEntity
 import com.example.data.remote.supabase.SupabaseConfig
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
@@ -72,6 +73,8 @@ class AiBackendService {
         rawQuery: String,
         snapshot: AiContextSnapshot,
         preferences: AiPrivacyPreferences,
+        conversationHistory: List<ChatMessageEntity> = emptyList(),
+        languageHint: String? = null,
         authToken: String? = null
     ): AiResponse = withContext(Dispatchers.IO) {
         // 1. Validate & Sanitize Input
@@ -95,7 +98,7 @@ class AiBackendService {
         val apiKey = AiBackendConfig.rawApiKey
         if (apiKey.isNotBlank() && AiBackendConfig.isConfigured()) {
             try {
-                return@withContext executeGeminiCloudRequest(query, snapshot, preferences, apiKey)
+                return@withContext executeGeminiCloudRequest(query, snapshot, preferences, conversationHistory, languageHint, apiKey)
             } catch (e: Exception) {
                 Log.w(tag, "Gemini Cloud API call failed, falling back to on-device engine: ${e.message}")
                 _providerStatus.value = _providerStatus.value.copy(
@@ -119,24 +122,54 @@ class AiBackendService {
     }
 
     /**
-     * Dispatches request to Google Gemini API with system instructions and contextual grounding.
+     * Dispatches request to Google Gemini API with multi-turn history, language grounding, and automatic model retry.
      */
     private suspend fun executeGeminiCloudRequest(
         query: String,
         snapshot: AiContextSnapshot,
         preferences: AiPrivacyPreferences,
+        conversationHistory: List<ChatMessageEntity>,
+        languageHint: String?,
         apiKey: String
     ): AiResponse {
         val startTime = System.currentTimeMillis()
         val contextPrompt = buildContextGroundingPrompt(query, snapshot, preferences)
+        val languageInstruction = if (!languageHint.isNullOrBlank()) "\nLanguage preference: Respond in $languageHint." else ""
+
+        // Build multi-turn conversational contents array for context-aware follow-up questions
+        val contentsList = mutableListOf<GeminiContent>()
+
+        // Include recent past messages (up to last 6 messages) to maintain follow-up continuity
+        val recentHistory = conversationHistory.takeLast(6).filter { it.message.isNotBlank() }
+        var lastRole: String? = null
+        for (item in recentHistory) {
+            val role = if (item.sender == "user") "user" else "model"
+            if (role != lastRole) {
+                contentsList.add(
+                    GeminiContent(
+                        role = role,
+                        parts = listOf(GeminiPart(text = item.message.take(600)))
+                    )
+                )
+                lastRole = role
+            }
+        }
+
+        // Ensure user message is at the end of the history
+        val latestPromptText = if (contentsList.isEmpty()) {
+            "$contextPrompt$languageInstruction\n\nOperator Prompt: $query"
+        } else {
+            "Relevant Live Context:\n$contextPrompt$languageInstruction\n\nFollow-up Operator Prompt: $query"
+        }
+        contentsList.add(
+            GeminiContent(
+                role = "user",
+                parts = listOf(GeminiPart(text = latestPromptText))
+            )
+        )
 
         val request = GeminiGenerateRequest(
-            contents = listOf(
-                GeminiContent(
-                    role = "user",
-                    parts = listOf(GeminiPart(text = "$contextPrompt\n\nOperator Prompt: $query"))
-                )
-            ),
+            contents = contentsList,
             systemInstruction = GeminiContent(
                 role = "system",
                 parts = listOf(GeminiPart(text = AiBackendConfig.SYSTEM_PROMPT))
@@ -148,66 +181,84 @@ class AiBackendService {
             )
         )
 
-        val response = geminiApi.generateContent(
-            model = AiBackendConfig.activeModel,
-            apiKey = apiKey,
-            request = request
-        )
+        val targetModels = listOf(
+            AiBackendConfig.activeModel,
+            "gemini-3.1-flash-lite",
+            "gemini-3.5-flash-lite"
+        ).distinct()
 
-        val latencyMs = System.currentTimeMillis() - startTime
+        var lastErrorMsg = "Unknown error"
+        var lastErrorCode = 0
 
-        if (response.isSuccessful) {
-            val body = response.body()
-            val candidate = body?.candidates?.firstOrNull()
-            val rawReplyText = candidate?.content?.parts?.firstOrNull()?.text ?: ""
-            val totalTokens = body?.usageMetadata?.totalTokenCount ?: 0
-
-            if (rawReplyText.isNotBlank()) {
-                // Parse optional structured action proposals embedded by the AI
-                val (cleanText, actionProposal) = extractAndValidateAction(rawReplyText)
-
-                _providerStatus.value = AiProviderStatus(
-                    provider = AiProvider.GEMINI_CLOUD,
-                    modelName = AiBackendConfig.activeModel,
-                    isLiveCloud = true,
-                    statusMessage = "Connected to Gemini Cloud • ${totalTokens} tokens • ${latencyMs}ms",
-                    lastTokensUsed = totalTokens,
-                    lastLatencyMs = latencyMs
+        for (modelToTry in targetModels) {
+            try {
+                val response = geminiApi.generateContent(
+                    model = modelToTry,
+                    apiKey = apiKey,
+                    request = request
                 )
 
-                val tags = mutableListOf("Gemini 1.5 Flash Cloud", "${totalTokens} tokens", "${latencyMs}ms")
-                if (snapshot.referencedModules.isNotEmpty()) {
-                    tags.add("Context: ${snapshot.referencedModules.joinToString(", ")}")
+                val latencyMs = System.currentTimeMillis() - startTime
+
+                if (response.isSuccessful) {
+                    val body = response.body()
+                    val candidate = body?.candidates?.firstOrNull()
+                    val rawReplyText = candidate?.content?.parts?.firstOrNull()?.text ?: ""
+                    val totalTokens = body?.usageMetadata?.totalTokenCount ?: 0
+
+                    if (rawReplyText.isNotBlank()) {
+                        // Parse optional structured action proposals embedded by the AI
+                        val (cleanText, actionProposal) = extractAndValidateAction(rawReplyText)
+
+                        _providerStatus.value = AiProviderStatus(
+                            provider = AiProvider.GEMINI_CLOUD,
+                            modelName = modelToTry,
+                            isLiveCloud = true,
+                            statusMessage = "Connected to Gemini Cloud ($modelToTry) • ${totalTokens} tokens • ${latencyMs}ms",
+                            lastTokensUsed = totalTokens,
+                            lastLatencyMs = latencyMs
+                        )
+
+                        val tags = mutableListOf(modelToTry, "${totalTokens} tokens", "${latencyMs}ms")
+                        if (snapshot.referencedModules.isNotEmpty()) {
+                            tags.add("Context: ${snapshot.referencedModules.joinToString(", ")}")
+                        }
+
+                        return AiResponse(
+                            replyText = cleanText,
+                            actionProposal = actionProposal,
+                            contextTags = tags
+                        )
+                    }
+                } else {
+                    lastErrorCode = response.code()
+                    lastErrorMsg = response.errorBody()?.string() ?: "HTTP $lastErrorCode"
+                    Log.w(tag, "Model $modelToTry returned $lastErrorCode, attempting secondary model if available: $lastErrorMsg")
                 }
-
-                return AiResponse(
-                    replyText = cleanText,
-                    actionProposal = actionProposal,
-                    contextTags = tags
-                )
+            } catch (e: Exception) {
+                lastErrorMsg = e.localizedMessage ?: "Network error"
+                Log.w(tag, "Model $modelToTry threw exception: ${e.message}")
             }
         }
 
-        // If error response from Gemini
-        val errorCode = response.code()
-        val errorBody = response.errorBody()?.string() ?: "Unknown error"
-        val userFriendlyMsg = when (errorCode) {
+        // If all candidate models returned an error, report error and switch to grounded on-device engine
+        val userFriendlyMsg = when (lastErrorCode) {
             400 -> "Invalid request structure or unsupported parameters."
-            401, 403 -> "Invalid or unauthorized GEMINI_API_KEY. Please verify in AI Studio Secrets."
-            429 -> "Gemini API rate limit exceeded. Please wait a moment before trying again."
-            500, 503 -> "Google Gemini server temporary error. Switched to fallback."
-            else -> "HTTP $errorCode: $errorBody"
+            401, 403 -> "Invalid or unauthorized GEMINI_API_KEY. Please check AI Studio Secrets."
+            429 -> "Gemini API rate limit reached. Retrying via local engine."
+            500, 503 -> "Gemini service temporarily busy ($lastErrorCode). Retrying via local engine."
+            else -> "Cloud error ($lastErrorCode). Fallback engine active."
         }
 
         _providerStatus.value = _providerStatus.value.copy(
             isLiveCloud = false,
-            statusMessage = "Cloud API Error ($errorCode). Switched to On-Device Reasoning."
+            statusMessage = "Cloud API Notice: $userFriendlyMsg"
         )
 
-        Log.e(tag, "Gemini API Error $errorCode: $errorBody")
+        Log.e(tag, "All Gemini attempts failed: $lastErrorCode $lastErrorMsg")
         val localResponse = CentralAiEngine.processQuery(query, snapshot, preferences)
         return localResponse.copy(
-            contextTags = localResponse.contextTags + listOf("API Warning: $userFriendlyMsg", "Source: On-Device Engine")
+            contextTags = localResponse.contextTags + listOf("Notice: $userFriendlyMsg", "Engine: On-Device")
         )
     }
 

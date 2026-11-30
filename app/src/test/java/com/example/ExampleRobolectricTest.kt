@@ -1343,6 +1343,101 @@ class ExampleRobolectricTest {
       assertTrue("Route $route must have a non-empty descriptive title", title.isNotBlank())
     }
   }
+
+  @Test
+  fun `voice assistant cleanTextForSpeech strips markdown formatting, action proposals, and emojis`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val voiceManager = com.example.ai.voice.VoiceAssistantManager(context)
+
+    val rawText = """
+      Hello **Operator**! 🚀 Here is your plan:
+      • High-priority focus block
+      # Daily Directives
+      ```action
+      {
+        "type": "CREATE_TASK",
+        "title": "Review financials"
+      }
+      ```
+      All systems operational! ⚡
+    """.trimIndent()
+
+    val cleaned = voiceManager.cleanTextForSpeech(rawText)
+
+    assertFalse("Cleaned speech text must not contain markdown bold markers", cleaned.contains("**"))
+    assertFalse("Cleaned speech text must not contain action block", cleaned.contains("```action"))
+    assertFalse("Cleaned speech text must not contain JSON payload", cleaned.contains("\"CREATE_TASK\""))
+    assertFalse("Cleaned speech text must not contain headers hash", cleaned.contains("#"))
+    assertTrue("Cleaned speech text must preserve text content", cleaned.contains("Hello Operator!"))
+    assertTrue("Cleaned speech text must preserve bullet items", cleaned.contains("High-priority focus block"))
+    assertTrue("Cleaned speech text must preserve trailing text", cleaned.contains("All systems operational!"))
+  }
+
+  @Test
+  fun `voice assistant bilingual languages English and Hindi are properly configured`() {
+    val en = com.example.ai.voice.VoiceLanguage.ENGLISH
+    val hi = com.example.ai.voice.VoiceLanguage.HINDI
+
+    assertEquals("en-US", en.code)
+    assertEquals("hi-IN", hi.code)
+    assertTrue("English label must be descriptive", en.label.contains("English"))
+    assertTrue("Hindi label must contain Devanagari script", hi.label.contains("हिन्दी"))
+    assertEquals("hi", hi.locale.language)
+    assertEquals("IN", hi.locale.country)
+  }
+
+  @Test
+  fun `voice assistant states cover all required interaction states`() {
+    val states = com.example.ai.voice.VoiceState.entries
+    assertTrue("Must contain IDLE", states.contains(com.example.ai.voice.VoiceState.IDLE))
+    assertTrue("Must contain LISTENING", states.contains(com.example.ai.voice.VoiceState.LISTENING))
+    assertTrue("Must contain PROCESSING", states.contains(com.example.ai.voice.VoiceState.PROCESSING))
+    assertTrue("Must contain SPEAKING", states.contains(com.example.ai.voice.VoiceState.SPEAKING))
+    assertTrue("Must contain ERROR", states.contains(com.example.ai.voice.VoiceState.ERROR))
+  }
+
+  @Test
+  fun `gemini model configuration uses verified active models`() {
+    assertEquals("gemini-3.5-flash-lite", com.example.ai.remote.AiBackendConfig.activeModel)
+    val models = com.example.ai.remote.AiBackendConfig.availableModels.map { it.first }
+    assertTrue("Must include gemini-3.5-flash-lite", models.contains("gemini-3.5-flash-lite"))
+    assertTrue("Must include gemini-3.1-flash-lite", models.contains("gemini-3.1-flash-lite"))
+  }
+
+  @Test
+  fun `central ai engine answers arbitrary normal inquiries with grounded contextual intelligence`() {
+    val snapshot = com.example.ai.AiContextSnapshot(
+      activeGoals = listOf(
+        com.example.ai.GoalSummary(id = 1, title = "Expand Global Infrastructure", category = "Business", progress = 45, deadline = "Q3", priority = "High")
+      ),
+      todayTasks = listOf(
+        com.example.ai.TaskSummary(id = 1, title = "Execute Core Architecture Review", isCompleted = false, category = "Deep Work", timeEstimate = "90m", priority = "High", isPriority = true)
+      ),
+      activeSkills = emptyList(),
+      notesSummary = emptyList(),
+      activeDecisions = emptyList(),
+      financeSummary = null,
+      reflectionSummary = null,
+      referencedModules = listOf("Goals", "Tasks")
+    )
+    val preferences = com.example.ai.AiPrivacyPreferences()
+
+    // Test arbitrary question 1: Who are you?
+    val response1 = com.example.ai.CentralAiEngine.processQuery("Who are you and how can you help me?", snapshot, preferences)
+    assertTrue("Must introduce as Chief of Staff / AI Assistant", response1.replyText.contains("Chief of Staff") || response1.replyText.contains("AI Assistant"))
+
+    // Test arbitrary question 2: Motivation / Fatigue
+    val response2 = com.example.ai.CentralAiEngine.processQuery("I feel unmotivated and tired today", snapshot, preferences)
+    assertTrue("Must provide grounded motivational guidance", response2.replyText.contains("motivation") || response2.replyText.contains("focus") || response2.replyText.contains("Action"))
+
+    // Test arbitrary question 3: What is my priority?
+    val response3 = com.example.ai.CentralAiEngine.processQuery("What should I focus on right now?", snapshot, preferences)
+    assertTrue("Must reference pending tasks", response3.replyText.contains("Execute Core Architecture Review") || response3.replyText.contains("pending tasks"))
+
+    // Test arbitrary general query
+    val response4 = com.example.ai.CentralAiEngine.processQuery("How do I evaluate asymmetric opportunities?", snapshot, preferences)
+    assertTrue("Must provide structured analysis", response4.replyText.contains("Clarify Intent") || response4.replyText.contains("Compound Value") || response4.replyText.contains("Operational Execution"))
+  }
 }
 
 

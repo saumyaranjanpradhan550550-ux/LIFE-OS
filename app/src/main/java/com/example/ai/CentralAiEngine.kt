@@ -646,24 +646,72 @@ object CentralAiEngine {
     }
 
     private fun generateGeneralExecutiveResponse(query: String, snapshot: AiContextSnapshot, preferences: AiPrivacyPreferences): AiResponse {
+        val lower = query.lowercase()
         val activeGoals = snapshot.activeGoals
         val todayTasks = snapshot.todayTasks
         val pendingCount = todayTasks.count { !it.isCompleted }
 
-        val contextLine = if (activeGoals.isNotEmpty() || todayTasks.isNotEmpty()) {
-            "*(Active Context: ${activeGoals.size} goals in progress, $pendingCount pending tasks today)*\n\n"
-        } else ""
+        val reply = when {
+            lower.contains("who are you") || lower.contains("what can you do") || lower.contains("help") -> {
+                """
+                I am your **LIFE OS Central AI Assistant & Chief of Staff**.
+                
+                I connect with all 9 modules of your operating system:
+                • **Life Direction:** Strategic goals, milestones, and high-impact sprints.
+                • **Time & Routine:** Daily prioritized schedules, deep work blocks, and task tracking.
+                • **Skill Builder:** 30-day deliberate practice roadmaps and progress logs.
+                • **Digital Organizer:** Note management, idea vault, and cross-linking.
+                • **Money & Decisions:** Cash flow summaries and structured mental model frameworks.
+                • **Voice Assistant:** Hands-free speech interaction with bilingual English and Hindi support.
+                
+                Ask me to plan your day, draft a goal, summarize finances, or dictate any thought!
+                """.trimIndent()
+            }
+            lower.contains("motivat") || lower.contains("tired") || lower.contains("lazy") || lower.contains("focus") -> {
+                val focusTask = todayTasks.firstOrNull { !it.isCompleted }
+                val taskHint = if (focusTask != null) "\n\n🎯 **Immediate Next Step:** Start with **'${focusTask.title}'** for just 15 minutes of uninterrupted focus." else ""
+                """
+                Action precedes motivation, not the other way around. 
+                
+                When energy feels low:
+                1. Shrink the unit of work to the smallest possible boundary.
+                2. Eliminate ambient distractions and close background loops.
+                3. Reward the initiation of deep work, not the completion.
+                $taskHint
+                """.trimIndent()
+            }
+            lower.contains("priority") || lower.contains("what should i do") || lower.contains("next") -> {
+                if (todayTasks.any { !it.isCompleted }) {
+                    val pending = todayTasks.filter { !it.isCompleted }
+                    """
+                    Looking at your current schedule, you have **${pending.size} pending tasks** today:
+                    ${pending.take(3).joinToString("\n") { "• **${it.title}** (${it.priority} priority, ${it.timeEstimate})" }}
+                    
+                    ⚡ Focus on completing the highest leverage task first before moving to administrative items.
+                    """.trimIndent()
+                } else {
+                    """
+                    Your scheduled queue is currently clear! This is prime time for strategic planning, reviewing your active goals, or investing in deliberate skill practice.
+                    """.trimIndent()
+                }
+            }
+            else -> {
+                val contextLine = if (activeGoals.isNotEmpty() || todayTasks.isNotEmpty()) {
+                    "*(Active Context: ${activeGoals.size} active goals, $pendingCount scheduled tasks)*\n\n"
+                } else ""
+                """
+                ${contextLine}Understood: "$query"
+                
+                Here is your executive analysis:
+                • **Clarify Intent:** Identify the primary outcome you want to achieve from this inquiry.
+                • **Operational Execution:** Break complex ideas down into distinct, testable micro-actions.
+                • **Compound Value:** Focus on actions that create long-term leverage rather than short-term relief.
+                
+                Would you like me to schedule a task, refine an active goal, or document this in your notes?
+                """.trimIndent()
+            }
+        }
 
-        val reply = """
-            ${contextLine}Analyzing your inquiry through the LIFE OS Executive Framework:
-            
-            1. **80/20 Leverage:** Identify the singular bottleneck where minimal effort creates maximum operational velocity.
-            2. **Cognitive Guardrails:** Time-block your highest priority early before reactive requests erode your willpower.
-            3. **Asymmetric Optionality:** Prefer reversible, small experiments over irreversible, high-friction commitments.
-            
-            How would you like to proceed? I can schedule a task, refine an active goal, or organize your daily priorities.
-        """.trimIndent()
-
-        return AiResponse(reply, null, snapshot.referencedModules.ifEmpty { listOf("LIFE OS Core") })
+        return AiResponse(reply, null, snapshot.referencedModules.ifEmpty { listOf("LIFE OS Executive") })
     }
 }

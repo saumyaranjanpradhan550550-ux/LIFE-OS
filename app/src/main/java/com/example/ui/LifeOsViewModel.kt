@@ -32,6 +32,9 @@ import com.example.ai.CentralAiEngine
 import com.example.ai.remote.AiBackendConfig
 import com.example.ai.remote.AiBackendService
 import com.example.ai.remote.AiProviderStatus
+import com.example.ai.voice.VoiceAssistantManager
+import com.example.ai.voice.VoiceLanguage
+import com.example.ai.voice.VoiceState
 import com.example.data.remote.supabase.SupabaseAuthManager
 import com.example.data.remote.supabase.SupabaseConfig
 import com.example.data.remote.supabase.SupabaseConnectionState
@@ -61,6 +64,13 @@ class LifeOsViewModel(application: Application) : AndroidViewModel(application) 
     val session: StateFlow<UserSession?> = authManager.session
     val aiBackendService: AiBackendService = AiBackendService()
     val aiProviderStatus: StateFlow<AiProviderStatus> = aiBackendService.providerStatus
+    val voiceAssistantManager: VoiceAssistantManager = VoiceAssistantManager(application)
+    val voiceState: StateFlow<VoiceState> = voiceAssistantManager.voiceState
+    val voiceRecognizedText: StateFlow<String> = voiceAssistantManager.recognizedText
+    val voiceSoundLevel: StateFlow<Float> = voiceAssistantManager.soundLevel
+    val voiceErrorMessage: StateFlow<String?> = voiceAssistantManager.errorMessage
+    val isVoiceMuted: StateFlow<Boolean> = voiceAssistantManager.isMuted
+    val voiceLanguage: StateFlow<VoiceLanguage> = voiceAssistantManager.language
     private val supabaseService: SupabaseService = SupabaseServiceImpl()
     val storageService: SupabaseStorageService = SupabaseStorageService()
     private val supabaseSyncService: SupabaseSyncService
@@ -1311,7 +1321,7 @@ class LifeOsViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     // Central AI Life Assistant
-    fun sendAiMessage(prompt: String) {
+    fun sendAiMessage(prompt: String, speakResponse: Boolean = false) {
         if (prompt.isBlank()) return
         viewModelScope.launch {
             _isGeneratingAi.value = true
@@ -1325,7 +1335,7 @@ class LifeOsViewModel(application: Application) : AndroidViewModel(application) 
             repository.saveChatMessage(userMsg)
 
             // 2. Realistic executive deliberation delay
-            delay(350)
+            delay(150)
 
             // 3. Build selective context snapshot honoring user privacy preferences
             val snapshot = CentralAiEngine.buildContextSnapshot(
@@ -1340,11 +1350,16 @@ class LifeOsViewModel(application: Application) : AndroidViewModel(application) 
                 reflections = reflections.value
             )
 
-            // 4. Process query through production AiBackendService (Gemini Cloud API with On-Device Fallback)
+            // 4. Process query through production AiBackendService with conversation history and language hint
+            val currentLang = voiceAssistantManager.language.value
+            val langHint = if (currentLang == VoiceLanguage.HINDI) "Hindi (हिन्दी)" else "English"
+
             val aiResponse = aiBackendService.executeQuery(
                 rawQuery = prompt,
                 snapshot = snapshot,
                 preferences = _aiPrivacyPreferences.value,
+                conversationHistory = chatMessages.value.takeLast(8),
+                languageHint = langHint,
                 authToken = session.value?.accessToken
             )
 
@@ -1363,8 +1378,25 @@ class LifeOsViewModel(application: Application) : AndroidViewModel(application) 
             repository.saveChatMessage(assistantMsg)
 
             _isGeneratingAi.value = false
+
+            // 6. Speak aloud if requested (voice interaction mode) and not muted
+            if (speakResponse) {
+                voiceAssistantManager.speak(aiResponse.replyText)
+            }
         }
     }
+
+    // Voice Assistant controls
+    fun startVoiceListening() = voiceAssistantManager.startListening()
+    fun stopVoiceListening() = voiceAssistantManager.stopListening()
+    fun cancelVoiceListening() = voiceAssistantManager.cancelListening()
+    fun stopVoiceSpeaking() = voiceAssistantManager.stopSpeaking()
+    fun toggleVoiceMute() = voiceAssistantManager.toggleMute()
+    fun setVoiceLanguage(lang: VoiceLanguage) = voiceAssistantManager.setLanguage(lang)
+    fun updateVoiceRecognizedText(text: String) = voiceAssistantManager.updateRecognizedText(text)
+    fun clearVoiceRecognizedText() = voiceAssistantManager.clearRecognizedText()
+    fun speakAssistantMessage(text: String) = voiceAssistantManager.speak(text)
+    fun isSpeechRecognitionAvailable(): Boolean = voiceAssistantManager.isSpeechRecognitionAvailable()
 
     fun setAiModel(model: String) {
         AiBackendConfig.activeModel = model
@@ -1827,5 +1859,10 @@ class LifeOsViewModel(application: Application) : AndroidViewModel(application) 
         json.put("telemetry", telemetryJson)
 
         return json.toString(2)
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        voiceAssistantManager.shutdown()
     }
 }
